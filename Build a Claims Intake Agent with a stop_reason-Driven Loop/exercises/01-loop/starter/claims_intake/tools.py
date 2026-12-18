@@ -23,6 +23,31 @@ from claims_intake.session import ClaimSession
 CLAIM_TYPES = ["property_damage", "theft", "liability", "auto"]
 SEVERITIES = ["low", "medium", "high"]
 
+_STR = {"type": "string"}
+_CONFIDENCE = {"type": "number", "minimum": 0, "maximum": 1}
+_TYPE_LIST = {"type": "array", "items": {"type": "string", "enum": CLAIM_TYPES}}
+_SUMMARY_PROPS = {
+    "policy_id": _STR,
+    "root_cause": _STR,
+    "candidate_claim_types": _TYPE_LIST,
+    "case_facts": {"type": "object"},
+    "recommended_action": _STR,
+    "confidence": _CONFIDENCE,
+}
+
+
+def _tool(name: str, description: str, props: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "name": name,
+        "description": description,
+        "input_schema": {
+            "type": "object",
+            "properties": props,
+            "required": list(props),
+        },
+    }
+
+
 # ----------------------------------------------------------------------------
 # Schemas — passed verbatim to the Anthropic Messages API as the `tools` arg.
 # ----------------------------------------------------------------------------
@@ -43,7 +68,59 @@ SEVERITIES = ["low", "medium", "high"]
 #     Commits the model to a severity bucket.
 #
 # Later tools (request_clarification, route_to_adjuster, escalate_to_human) extend this list.
-TOOL_SCHEMAS: list[dict[str, Any]] = []
+TOOL_SCHEMAS: list[dict[str, Any]] = [
+    _tool(
+        "lookup_policy",
+        "Fetch the policy record. Call early in the conversation.",
+        {"policy_id": _STR},
+    ),
+    _tool(
+        "record_claim_fact",
+        "Record one distinct fact, such as incident_date, location or items_lost.",
+        {"field": _STR, "value": _STR},
+    ),
+    _tool(
+        "classify_claim",
+        "Commit to a claim type with a confidence score. Call exactly once.",
+        {
+            "claim_type": {"type": "string", "enum": CLAIM_TYPES},
+            "confidence": _CONFIDENCE,
+            "rationale": _STR,
+        },
+    ),
+    _tool(
+        "assess_severity",
+        "Commit to a severity bucket. Call exactly once.",
+        {"severity": {"type": "string", "enum": SEVERITIES}, "rationale": _STR},
+    ),
+    _tool(
+        "request_clarification",
+        "Ask the claimant for one missing piece of information when the claim "
+        "type is ambiguous. A reply of NO_RESPONSE means they cannot answer.",
+        {
+            "question": _STR,
+            "ambiguity_between": {**_TYPE_LIST, "minItems": 2},
+        },
+    ),
+    _tool(
+        "route_to_adjuster",
+        "Terminal. Route the claim to a queue after classification and severity "
+        "are set and confidence is at least 0.6.",
+        {"queue": {"type": "string", "enum": CLAIM_TYPES}, "claim_summary": _STR},
+    ),
+    _tool(
+        "escalate_to_human",
+        "Terminal. Hand off a claim that cannot be routed safely.",
+        {
+            "reason": _STR,
+            "structured_summary": {
+                "type": "object",
+                "properties": _SUMMARY_PROPS,
+                "required": list(_SUMMARY_PROPS),
+            },
+        },
+    ),
+]
 
 # ----------------------------------------------------------------------------
 # Errors — Graceful Tool Failure shape
@@ -58,13 +135,24 @@ def _err(category: str, retryable: bool, message: str) -> str:
     #   message: message
     # The shape is what tool_result content carries when the model needs to read an error
     # and adapt rather than crash the loop.
-    return '{"is_error": true, "message": "TODO: _err not implemented"}'
+    return json.dumps(
+        {
+            "is_error": True,
+            "error_category": category,
+            "is_retryable": retryable,
+            "message": message,
+        }
+    )
 
 
 def _ok(payload: dict[str, Any]) -> str:
     # TODO:Return json.dumps(payload). Tool results are always strings;
     # the model parses them on the next turn.
-    return "{}"
+    return json.dumps(payload)
+
+
+def _bad(message: str) -> str:
+    return _err("permanent", False, message)
 
 
 # ----------------------------------------------------------------------------
@@ -76,28 +164,59 @@ def _t_lookup_policy(session: ClaimSession, inp: dict[str, Any]) -> str:
     # TODO:Read inp["policy_id"]; if not a string, return a permanent error.
     # Look it up in session.policies; if missing, return a permanent error naming the id.
     # Otherwise return the policy dict via _ok(...).
-    return _err("permanent", False, "TODO: _t_lookup_policy not implemented yet")
+    policy_id = inp.get("policy_id")
+    if not isinstance(policy_id, str):
+        return _bad("policy_id must be a string")
+    if policy_id not in session.policies:
+        return _bad(f"policy not found: {policy_id}")
+    return _ok(session.policies[policy_id])
 
 
 def _t_record_claim_fact(session: ClaimSession, inp: dict[str, Any]) -> str:
     # TODO:Validate inp["field"] and inp["value"] are both strings; store
     # session.case_facts[field] = value; return _ok with {"recorded": True, "field": field,
     # "case_facts_count": len(session.case_facts)}.
-    return _err("permanent", False, "TODO: _t_record_claim_fact not implemented yet")
+    field, value = inp.get("field"), inp.get("value")
+    if not isinstance(field, str) or not isinstance(value, str):
+        return _bad("field and value must be strings")
+    session.case_facts[field] = value
+    return _ok(
+        {"recorded": True, "field": field, "case_facts_count": len(session.case_facts)}
+    )
 
 
 def _t_classify_claim(session: ClaimSession, inp: dict[str, Any]) -> str:
     # TODO:Validate claim_type (in CLAIM_TYPES), confidence (number in [0,1]),
     # rationale (string). Store session.classification = {claim_type, confidence, rationale}
     # and return _ok with the recorded values plus {"recorded": True}.
-    return _err("permanent", False, "TODO: _t_classify_claim not implemented yet")
+    claim_type = inp.get("claim_type")
+    confidence = inp.get("confidence")
+    rationale = inp.get("rationale")
+    if claim_type not in CLAIM_TYPES:
+        return _bad(f"claim_type must be one of {CLAIM_TYPES}")
+    if type(confidence) not in (int, float) or not 0 <= confidence <= 1:
+        return _bad("confidence must be a number from 0 to 1")
+    if not isinstance(rationale, str):
+        return _bad("rationale must be a string")
+    session.classification = {
+        "claim_type": claim_type,
+        "confidence": confidence,
+        "rationale": rationale,
+    }
+    return _ok({"recorded": True, **session.classification})
 
 
 def _t_assess_severity(session: ClaimSession, inp: dict[str, Any]) -> str:
     # TODO:Validate severity (in SEVERITIES) and rationale (string).
     # Store session.severity = {severity, rationale} and return _ok with the recorded
     # values plus {"recorded": True}.
-    return _err("permanent", False, "TODO: _t_assess_severity not implemented yet")
+    severity, rationale = inp.get("severity"), inp.get("rationale")
+    if severity not in SEVERITIES:
+        return _bad(f"severity must be one of {SEVERITIES}")
+    if not isinstance(rationale, str):
+        return _bad("rationale must be a string")
+    session.severity = {"severity": severity, "rationale": rationale}
+    return _ok({"recorded": True, **session.severity})
 
 
 def _t_request_clarification(session: ClaimSession, inp: dict[str, Any]) -> str:
@@ -110,7 +229,19 @@ def _t_request_clarification(session: ClaimSession, inp: dict[str, Any]) -> str:
     #      session.clarification_responses; if any key appears in the question, return
     #      _ok({"claimant_reply": <the matching reply>}).
     #   4. Otherwise return _ok({"claimant_reply": "NO_RESPONSE"}).
-    return _err("permanent", False, "TODO: _t_request_clarification not implemented yet")
+    question = inp.get("question")
+    between = inp.get("ambiguity_between")
+    if not isinstance(question, str):
+        return _bad("question must be a string")
+    if not isinstance(between, list) or len(between) < 2:
+        return _bad("ambiguity_between must be a list of at least 2 entries")
+    session.clarifications_asked.append(
+        {"question": question, "ambiguity_between": between}
+    )
+    for key, reply in session.clarification_responses.items():
+        if key.lower() in question.lower():
+            return _ok({"claimant_reply": reply})
+    return _ok({"claimant_reply": "NO_RESPONSE"})
 
 
 def _t_route_to_adjuster(session: ClaimSession, inp: dict[str, Any]) -> str:
@@ -122,7 +253,30 @@ def _t_route_to_adjuster(session: ClaimSession, inp: dict[str, Any]) -> str:
     #      rationale, claim_summary, case_facts) and assign it to session.routing.
     #   5. Append the record to runs/<run>/queues/<queue>.jsonl via _append_jsonl.
     #   6. Return _ok({"routed": True, "queue": queue}).
-    return _err("permanent", False, "TODO: _t_route_to_adjuster not implemented yet")
+    if session.terminal_called:
+        return _bad("a terminal tool was already called")
+    queue, summary = inp.get("queue"), inp.get("claim_summary")
+    if queue not in CLAIM_TYPES:
+        return _bad(f"queue must be one of {CLAIM_TYPES}")
+    if not isinstance(summary, str):
+        return _bad("claim_summary must be a string")
+    if session.classification is None:
+        return _bad("classify_claim must be called before routing")
+    if session.severity is None:
+        return _bad("assess_severity must be called before routing")
+    record = {
+        "claim_id": session.claim_id,
+        "policy_id": session.policy_id,
+        "claim_type": session.classification["claim_type"],
+        "severity": session.severity["severity"],
+        "confidence": session.classification["confidence"],
+        "rationale": session.classification["rationale"],
+        "claim_summary": summary,
+        "case_facts": dict(session.case_facts),
+    }
+    _append_jsonl(session.run_dir / "queues" / f"{queue}.jsonl", record)
+    session.routing = record
+    return _ok({"routed": True, "queue": queue})
 
 
 def _t_escalate_to_human(session: ClaimSession, inp: dict[str, Any]) -> str:
@@ -136,7 +290,26 @@ def _t_escalate_to_human(session: ClaimSession, inp: dict[str, Any]) -> str:
     #      case_facts_at_escalation) and assign it to session.escalation.
     #   4. Append it to runs/<run>/escalations.jsonl via _append_jsonl.
     #   5. Return _ok({"escalated": True}).
-    return _err("permanent", False, "TODO: _t_escalate_to_human not implemented yet")
+    if session.terminal_called:
+        return _bad("a terminal tool was already called")
+    reason, summary = inp.get("reason"), inp.get("structured_summary")
+    if not isinstance(reason, str):
+        return _bad("reason must be a string")
+    if not isinstance(summary, dict):
+        return _bad("structured_summary must be an object")
+    missing = [key for key in _SUMMARY_PROPS if key not in summary]
+    if missing:
+        return _bad(f"structured_summary is missing: {', '.join(missing)}")
+    record = {
+        "claim_id": session.claim_id,
+        "policy_id": session.policy_id,
+        "reason": reason,
+        **summary,
+        "case_facts_at_escalation": dict(session.case_facts),
+    }
+    _append_jsonl(session.run_dir / "escalations.jsonl", record)
+    session.escalation = record
+    return _ok({"escalated": True})
 
 
 # ----------------------------------------------------------------------------

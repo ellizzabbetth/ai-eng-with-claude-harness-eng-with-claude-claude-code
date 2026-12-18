@@ -12,7 +12,24 @@ TODO: Add a side-by-side table distinguishing project-level (`./CLAUDE.md`, `.cl
       user-level (e.g. preferred commit message style).
 -->
 
+| Scope | Location | Shared with teammates? | Example content |
+| --- | --- | --- | --- |
+| Project-level | `./CLAUDE.md`, `.claude/` | Yes, committed to version control | Repo layout, API and testing standards |
+| User-level | `~/.claude/` | No. User-level settings are NOT shared with teammates and are not version-controlled | Your preferred commit message style |
+| Directory-level | subdir `CLAUDE.md` | Yes, when committed | Conventions for one package or folder |
+
 <!-- TODO: Add a short paragraph tying the table back to the team's intent. -->
+
+| Scope | Location | Shared with teammates? | Example |
+| --- | --- | --- | --- |
+| Project-level | `./CLAUDE.md`, `.claude/` | Yes, committed | Repo layout, API standards |
+| User-level | `~/.claude/` | No, NOT shared via version control | Your preferred commit message style |
+| Directory-level | subdir `CLAUDE.md` | Yes, when committed | One package's conventions |
+
+Project-level files are the team's shared contract. Personal preferences stay at user-level.
+
+
+Project-level files are the team's shared contract, so anything every teammate needs goes there. Personal preferences stay at user-level so they never leak into the team's sessions.
 
 ## Shared standards (modular via @-imports)
 
@@ -32,6 +49,16 @@ into the session.
 Four standards files already exist for you under `.claude/standards/`:
 frontend.md, api.md, database.md, testing.md. Add one `@`-import line for each.
 -->
+
+@.claude/standards/frontend.md
+@.claude/standards/api.md
+@.claude/standards/database.md
+@.claude/standards/testing.md
+
+@.claude/standards/frontend.md
+@.claude/standards/api.md
+@.claude/standards/database.md
+@.claude/standards/testing.md
 
 Path-scoped rules in [.claude/rules/](.claude/rules/) layer on top of these standards and activate only when Claude is editing matching files (React components, API handlers, test files).
 
@@ -55,6 +82,10 @@ TODO: Add a one-liner telling teammates that if a CLAUDE.md instruction isn't be
 
       (Hint: the command starts with `/m` and is named after Claude's memory.)
 -->
+
+If a CLAUDE.md instruction isn't being followed, run `/memory` to see which configuration files loaded for the current session.
+
+If a CLAUDE.md instruction isn't being followed, run `/memory` to see exactly which configuration files loaded for the current session.
 
 ## Team workflows
 

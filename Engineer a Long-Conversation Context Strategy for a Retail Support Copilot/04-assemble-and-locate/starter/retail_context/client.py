@@ -24,6 +24,9 @@ from functools import lru_cache
 from typing import Literal
 
 import anthropic
+from dotenv import load_dotenv
+
+load_dotenv(override=True)
 
 DEFAULT_MODEL = "claude-haiku-5-5"
 InferenceBackend = Literal["sdk", "cli"]

@@ -14,11 +14,28 @@ class ColdStore:
     cold_dir: Path
 
     def write_monthly_summary(self, year: int, month: int) -> Path:
-        # TODO: Produce a Markdown file at `self.cold_dir / "YYYY-MM.md"` with:
-        #   - A heading `# YYYY-MM`
-        #   - A `Total defects: N` line (from WarmStore.count_for_month)
-        #   - A "## Top components" section listing the top-3 components by
-        #     count (from WarmStore.top_components_for_month), one per bullet
-        # An empty month should still produce a valid file with `Total defects: 0`.
-        # Return the path to the written file.
-        raise NotImplementedError
+        month_label = f"{year:04d}-{month:02d}"
+        target = self.cold_dir / f"{month_label}.md"
+
+        total = self.store.count_for_month(year, month)
+        top_components = self.store.top_components_for_month(year, month, n=3)
+
+        lines = [
+            f"# {month_label}",
+            "",
+            f"Total defects: {total}",
+            "",
+            "## Top components",
+        ]
+
+        if top_components:
+            lines.extend(
+                f"- {component}: {count} defects"
+                for component, count in top_components
+            )
+        else:
+            lines.append("- No defects recorded.")
+
+        self.cold_dir.mkdir(parents=True, exist_ok=True)
+        target.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return target

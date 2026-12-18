@@ -1,17 +1,3 @@
-"""Anti-pattern audit.
-
-Verifies, by static AST analysis, that the agentic loop does NOT:
-- use string-membership tests against text content to drive control flow
-- use an integer-literal iteration cap as its primary stopping mechanism
-- omit reference to `stop_reason` as the loop-breaking signal
-
-And that the package broadly does not branch on `claim_type` equality
-outside of the tool-schema definitions and the cost-estimate module.
-
-Each test parses the relevant file with `ast` and walks the tree. There are
-no runtime imports of claims_intake here — the audit is static, so it works
-even if loop.py / tools.py do not run end-to-end.
-"""
 
 from __future__ import annotations
 
@@ -26,72 +12,139 @@ def _parse(path: Path) -> ast.Module:
     return ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
 
 
-# ---------------------------------------------------------------------------
-# Anti-pattern 1 — no string-membership tests against assistant text in the loop
-# ---------------------------------------------------------------------------
 def test_no_string_membership_against_text_in_loop() -> None:
-    """No `"some_token" in <something>` expressions in loop.py.
+    tree = _parse(LOOP_PY)
+    offenders = []
 
-    Heuristic: any `ast.Compare` node using `ast.In` whose `left` operand is a
-    string `ast.Constant` is flagged. The loop has no legitimate reason to test
-    for the presence of a magic string inside the model's output — that would be
-    natural-language-driven control flow.
-    """
-    # TODO: Parse LOOP_PY into an AST. Walk every node. For each
-    # ast.Compare, look at its `ops` — if any op is ast.In AND `node.left` is an
-    # ast.Constant holding a `str`, append `ast.unparse(node)` to an offenders list.
-    # Assert the offenders list is empty; include the offending expressions in the
-    # failure message so a reader can find the bad line.
-    raise NotImplementedError("Exercise 2: write this AST audit")
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Compare):
+            continue
+
+        if (
+            any(isinstance(op, ast.In) for op in node.ops)
+            and isinstance(node.left, ast.Constant)
+            and isinstance(node.left.value, str)
+        ):
+            offenders.append(ast.unparse(node))
+
+    assert not offenders, (
+        "Do not use string membership against assistant text for loop control: "
+        + "; ".join(offenders)
+    )
 
 
-# ---------------------------------------------------------------------------
-# Anti-pattern 2 — no integer-literal iteration cap as the primary stop mechanism
-# ---------------------------------------------------------------------------
 def test_no_integer_literal_iteration_cap_in_loop() -> None:
-    """No `for _ in range(<int literal>)` and no `while <var> < <int literal>` in loop.py.
+    tree = _parse(LOOP_PY)
+    offenders = []
 
-    Token/wall-clock/config-sourced budgets are explicitly allowed because they
-    read their cap from a `Budget` instance (an attribute access or a function
-    arg), not from a literal. If you need a cap, pass it in.
-    """
-    # TODO: Walk LOOP_PY's AST. Flag:
-    #   - any ast.For whose iter is `range(<int literal>, ...)`
-    #     (ast.Call to a Name "range" with at least one Constant int arg)
-    #   - any ast.While whose test is an ast.Compare with an int Constant on the right
-    # Assert the offenders list is empty. Mention "use a Budget instead" in the failure
-    # message so the reader sees the recommended fix.
-    raise NotImplementedError("Exercise 2: write this AST audit")
+    def is_integer_literal(node: ast.AST) -> bool:
+        return (
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, int)
+            and not isinstance(node.value, bool)
+        )
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.For):
+            call = node.iter
+            if (
+                isinstance(call, ast.Call)
+                and isinstance(call.func, ast.Name)
+                and call.func.id == "range"
+                and any(is_integer_literal(arg) for arg in call.args)
+            ):
+                offenders.append(ast.unparse(node))
+
+        elif isinstance(node, ast.While):
+            if isinstance(node.test, ast.Compare):
+                if any(is_integer_literal(c) for c in node.test.comparators):
+                    offenders.append(ast.unparse(node))
+
+    assert not offenders, (
+        "Do not use integer literals as iteration caps; use a Budget instead: "
+        + "; ".join(offenders)
+    )
 
 
-# ---------------------------------------------------------------------------
-# Positive evidence — stop_reason is the value that breaks the while loop
-# ---------------------------------------------------------------------------
 def test_stop_reason_is_loop_control() -> None:
-    """loop.py references `stop_reason` AND a `while` loop exits via return/raise on it."""
-    # TODO: Parse LOOP_PY. Walk the tree:
-    #   1. Assert there is at least one reference to `stop_reason` (either as an
-    #      ast.Attribute named `stop_reason` or an ast.Name named `stop_reason`).
-    #   2. Find every ast.While node. For at least one of them, the unparsed body
-    #      must mention BOTH "stop_reason" AND ("return" OR "raise"). That is what
-    #      "the loop exits on stop_reason" looks like at the AST level.
-    # Fail with a clear message if either condition is missing.
-    raise NotImplementedError("Exercise 2: write this AST audit")
+    tree = _parse(LOOP_PY)
+
+    references = [
+        node
+        for node in ast.walk(tree)
+        if (
+            isinstance(node, ast.Name)
+            and node.id == "stop_reason"
+        )
+        or (
+            isinstance(node, ast.Attribute)
+            and node.attr == "stop_reason"
+        )
+    ]
+
+    assert references, "loop.py must reference stop_reason."
+
+    qualifying_loops = []
+
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.While):
+            continue
+
+        body_text = "\n".join(ast.unparse(item) for item in node.body)
+
+        if (
+            "stop_reason" in body_text
+            and ("return" in body_text or "raise" in body_text)
+        ):
+            qualifying_loops.append(node)
+
+    assert qualifying_loops, (
+        "A while loop must exit through return or raise based on stop_reason."
+    )
 
 
-# ---------------------------------------------------------------------------
-# Decision-tree-in-Python — no `if claim_type == "..."` branches in the package
-# ---------------------------------------------------------------------------
 def test_no_claim_type_equality_branching_in_package() -> None:
-    """Decision logic about claim type lives in the model, not in Python.
+    offenders = []
 
-    tools.py is exempt (it defines the enum in input_schema).
-    pricing.py is exempt (it may map claim_type to per-queue cost weights).
-    """
-    # TODO: Walk every .py file under PKG (recursively). Skip tools.py,
-    # pricing.py, and __init__.py. For each file, parse the AST, find every ast.Compare
-    # whose operators include ast.Eq and whose left operand is a Name/Attribute named
-    # "claim_type" compared against a string Constant. Collect "filename:lineno: <expr>"
-    # for each match. Assert the list is empty; recommend in the failure message that
-    # you move the decision into the model via tool calls.
-    raise NotImplementedError("Exercise 2: write this AST audit")
+    exempt = {"tools.py", "pricing.py", "__init__.py"}
+
+    for path in PKG.rglob("*.py"):
+        if path.name in exempt:
+            continue
+
+        tree = _parse(path)
+
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Compare):
+                continue
+
+            left = node.left
+
+            is_claim_type = (
+                isinstance(left, ast.Name)
+                and left.id == "claim_type"
+            ) or (
+                isinstance(left, ast.Attribute)
+                and left.attr == "claim_type"
+            )
+
+            if not is_claim_type:
+                continue
+
+            if not any(isinstance(op, ast.Eq) for op in node.ops):
+                continue
+
+            if any(
+                isinstance(value, ast.Constant)
+                and isinstance(value.value, str)
+                for value in node.comparators
+            ):
+                offenders.append(
+                    f"{path.name}:{node.lineno}: {ast.unparse(node)}"
+                )
+
+    assert not offenders, (
+        "Move claim-type decisions into the model via tool calls. "
+        "Python should not branch on claim_type equality:\n"
+        + "\n".join(offenders)
+    )

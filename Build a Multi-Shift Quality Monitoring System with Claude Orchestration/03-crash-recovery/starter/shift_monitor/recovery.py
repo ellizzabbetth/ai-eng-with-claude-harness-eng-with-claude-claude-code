@@ -17,7 +17,8 @@ from .manifest import ManifestState
 # STALE_RESUME_THRESHOLD_MINUTES = 30. The number is not arbitrary — it's about
 # one-sixteenth of an 8-hour shift; resumes within this window are still on the
 # same shift's working set. Document the rationale in a comment.
-STALE_RESUME_THRESHOLD_MINUTES = 30  # TODO: confirm and document
+# Rationale: 8 hours / 16 = 30 minutes; a newer partial run is the same working set.
+STALE_RESUME_THRESHOLD_MINUTES = 30
 
 Decision = Literal["resume", "fresh"]
 
@@ -34,4 +35,11 @@ def decide(state: ManifestState, now: datetime) -> Decision:
     #      otherwise return "fresh".
     #
     # Boundary note: at exactly 30 minutes, "resume" wins. Use `<=`, not `<`.
-    raise NotImplementedError
+    if not state.steps:
+        return "fresh"
+    if state.complete or state.steps[-1].name == "complete":
+        return "fresh"
+    gap = now - state.steps[-1].ts
+    if gap <= timedelta(minutes=STALE_RESUME_THRESHOLD_MINUTES):
+        return "resume"
+    return "fresh"

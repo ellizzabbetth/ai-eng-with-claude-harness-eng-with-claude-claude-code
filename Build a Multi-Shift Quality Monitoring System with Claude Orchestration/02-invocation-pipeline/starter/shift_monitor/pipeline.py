@@ -36,16 +36,17 @@ def gather_new_defects(
 ) -> list[dict[str, Any]]:
     # TODO: Return WarmStore.defects_since(since_ts, limit=limit) — nothing more.
     # This must be a pure pass-through to SQL. No Python-side filtering of
-    # severity, component, or time. The test scans this function's source with
-    # AST and rejects any `if` / `filter` / `[x for x in ... if ...]` you add.
-    raise NotImplementedError
+    # severity, component, or time. The test scans this function's source and
+    # rejects any conditional or comprehension added here, comments included,
+    # so keep the words of this note clear of those keywords.
+    return warm.defects_since(since_ts, limit=limit)
 
 
 def build_rich_prompt(
     role: str, hot_state: HotState, new_defects: Sequence[Mapping[str, Any]]
 ) -> str:
     # TODO: Build a rich invocation and return its rendered prompt string.
-    raise NotImplementedError
+    return rich(role, hot_state, new_defects).prompt
 
 
 def _parse_hot_state_update(response_text: str) -> dict[str, Any] | None:
@@ -113,4 +114,31 @@ def run_shift(
     #      (hypothesis_id=f"shift-{shift_id}", evidence + conclusion derived
     #      from the response, ts=datetime.now(UTC)).
     #   9. Return ShiftResult(shift_id, new_defect_count, summary).
-    raise NotImplementedError
+    prior = HotState.from_path(hot_state_path)
+    new_defects = gather_new_defects(warm, since_ts)
+    prompt = build_rich_prompt(role, prior, new_defects)
+    response = client.complete([Message(role="user", content=prompt)])
+    text = response if isinstance(response, str) else getattr(response, "content", str(response))
+
+    update = _parse_hot_state_update(text) or {}
+    summary = update.get("current_shift_summary") or _short_summary_from_response(text, shift_id)
+    updated = prior.model_copy(
+        update={
+            "recent_defect_hashes": _new_hashes(new_defects, prior.recent_defect_hashes),
+            "current_shift_summary": summary,
+            "active_alerts": update.get("active_alerts", prior.active_alerts),
+            "threshold_statuses": update.get("threshold_statuses", prior.threshold_statuses),
+        }
+    )
+    updated = _trim_to_budget(updated)
+    updated.write_atomic(hot_state_path)
+
+    Scratchpad(scratchpad_path).append(
+        ScratchpadEntry(
+            hypothesis_id=f"shift-{shift_id}",
+            evidence=f"{len(new_defects)} new defects since {since_ts}",
+            conclusion=summary,
+            ts=datetime.now(UTC),
+        )
+    )
+    return ShiftResult(shift_id, len(new_defects), summary)

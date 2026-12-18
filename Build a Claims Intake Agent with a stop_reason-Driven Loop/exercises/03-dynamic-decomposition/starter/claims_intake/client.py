@@ -3,7 +3,9 @@
 import os
 
 from anthropic import Anthropic
+from dotenv import load_dotenv
 
+load_dotenv()  # reads .env into os.environ before make_client() checks for the key
 
 def make_client() -> Anthropic:
     """Construct an Anthropic client from env. Fails fast if API key is missing."""
@@ -13,7 +15,11 @@ def make_client() -> Anthropic:
             "ANTHROPIC_API_KEY is not set. Export it before running, e.g.:\n"
             "    export ANTHROPIC_API_KEY=sk-ant-..."
         )
-    return Anthropic(api_key=api_key)
+    client_options = {"api_key": api_key}
+    base_url = os.environ.get("ANTHROPIC_BASE_URL")
+    if base_url:
+        client_options["base_url"] = base_url
+    return Anthropic(**client_options)
 
 
 DEFAULT_MODEL = "claude-haiku-5-5"

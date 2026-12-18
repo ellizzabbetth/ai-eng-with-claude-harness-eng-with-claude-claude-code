@@ -42,7 +42,17 @@ def test_no_string_membership_against_text_in_loop() -> None:
     # ast.Constant holding a `str`, append `ast.unparse(node)` to an offenders list.
     # Assert the offenders list is empty; include the offending expressions in the
     # failure message so a reader can find the bad line.
-    raise NotImplementedError("Exercise 2: write this AST audit")
+    # raise NotImplementedError("Exercise 2: write this AST audit")
+    tree = ast.parse(LOOP_PY.read_text(encoding="utf-8"))
+    offenders = [
+        ast.unparse(node)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Compare)
+        and any(isinstance(op, ast.In) for op in node.ops)
+        and isinstance(node.left, ast.Constant)
+        and isinstance(node.left.value, str)
+    ]
+    assert not offenders, f"string membership checks in loop.py: {offenders}"
 
 
 # ---------------------------------------------------------------------------
@@ -61,7 +71,27 @@ def test_no_integer_literal_iteration_cap_in_loop() -> None:
     #   - any ast.While whose test is an ast.Compare with an int Constant on the right
     # Assert the offenders list is empty. Mention "use a Budget instead" in the failure
     # message so the reader sees the recommended fix.
-    raise NotImplementedError("Exercise 2: write this AST audit")
+    # raise NotImplementedError("Exercise 2: write this AST audit")
+    def is_int(n: ast.AST) -> bool:
+        return isinstance(n, ast.Constant) and type(n.value) is int
+
+    offenders = []
+    for node in ast.walk(_parse(LOOP_PY)):
+        if (
+            isinstance(node, ast.For)
+            and isinstance(node.iter, ast.Call)
+            and isinstance(node.iter.func, ast.Name)
+            and node.iter.func.id == "range"
+            and any(is_int(a) for a in node.iter.args)
+        ):
+            offenders.append(f"line {node.lineno}: for ... in {ast.unparse(node.iter)}")
+        elif (
+            isinstance(node, ast.While)
+            and isinstance(node.test, ast.Compare)
+            and any(is_int(c) for c in node.test.comparators)
+        ):
+            offenders.append(f"line {node.lineno}: while {ast.unparse(node.test)}")
+    assert not offenders, f"literal iteration caps, use a Budget instead: {offenders}"
 
 
 # ---------------------------------------------------------------------------
@@ -76,8 +106,22 @@ def test_stop_reason_is_loop_control() -> None:
     #      must mention BOTH "stop_reason" AND ("return" OR "raise"). That is what
     #      "the loop exits on stop_reason" looks like at the AST level.
     # Fail with a clear message if either condition is missing.
-    raise NotImplementedError("Exercise 2: write this AST audit")
+    # raise NotImplementedError("Exercise 2: write this AST audit")
+    nodes = list(ast.walk(_parse(LOOP_PY)))
+    assert any(
+        (isinstance(n, ast.Attribute) and n.attr == "stop_reason")
+        or (isinstance(n, ast.Name) and n.id == "stop_reason")
+        for n in nodes
+    ), "loop.py never references stop_reason"
 
+    bodies = [
+        "\n".join(ast.unparse(s) for s in n.body)
+        for n in nodes
+        if isinstance(n, ast.While)
+    ]
+    assert any(
+        "stop_reason" in b and ("return" in b or "raise" in b) for b in bodies
+    ), "no while loop in loop.py exits via return/raise based on stop_reason"
 
 # ---------------------------------------------------------------------------
 # Decision-tree-in-Python — no `if claim_type == "..."` branches in the package
@@ -94,4 +138,26 @@ def test_no_claim_type_equality_branching_in_package() -> None:
     # "claim_type" compared against a string Constant. Collect "filename:lineno: <expr>"
     # for each match. Assert the list is empty; recommend in the failure message that
     # you move the decision into the model via tool calls.
-    raise NotImplementedError("Exercise 2: write this AST audit")
+    # raise NotImplementedError("Exercise 2: write this AST audit")
+    offenders = []
+    for path in PKG.rglob("*.py"):
+        if path.name in {"tools.py", "pricing.py", "__init__.py"}:
+            continue
+        for node in ast.walk(_parse(path)):
+            if not (
+                isinstance(node, ast.Compare)
+                and any(isinstance(op, ast.Eq) for op in node.ops)
+            ):
+                continue
+            left = node.left
+            name = getattr(left, "id", getattr(left, "attr", None))
+            right = node.comparators[0]
+            if (
+                name == "claim_type"
+                and isinstance(right, ast.Constant)
+                and isinstance(right.value, str)
+            ):
+                offenders.append(f"{path.name}:{node.lineno}: {ast.unparse(node)}")
+    assert not offenders, (
+        f"move claim_type decisions into the model via tool calls: {offenders}"
+    )

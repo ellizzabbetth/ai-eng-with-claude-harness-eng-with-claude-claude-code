@@ -20,6 +20,16 @@ The defining architectural choice is **application-side context engineering**: t
      that a reviewer can read a labeled box and find the corresponding section
      of `runs/<id>/context.md`. -->
 
+~~~
+[1 System prompt] -> [2 CLAUDE.md] -> [3 Memory] -> [4 Conversation history] -> [5 Current turn]
+                                                      ^ this project
+~~~
+
+This project works on layer 4, the conversation history. It rewrites the 48-turn transcript into `runs/<id>/context.md`: case facts on top, resolved summaries in the middle, the active segment verbatim at the bottom.
+
+
+This project works on layer 4, the conversation history. It rewrites the 48-turn transcript into `runs/<id>/context.md`: case facts on top, resolved summaries in the middle, and the active segment verbatim at the bottom.
+
 ## Why this layout?
 
 <!-- TODO (Exercise 4): Replace this section with 3-5 sentences naming WHY
@@ -32,6 +42,8 @@ The defining architectural choice is **application-side context engineering**: t
            bearing). The "scratchpad" synonym for the case-facts block is worth
            naming. -->
 
+Case facts (the "scratchpad") sit at the top and the active segment sits at the bottom because models attend best to the boundaries of context and worst to the middle, the "lost in the middle" effect. Resolved summaries go in the middle, where lower attention is acceptable because those threads are finished. The active segment stays verbatim because compressing it would lose exact details such as failure codes and card digits: this is the resolved-vs-active fidelity tradeoff. The baseline of passing the complete history is deliberately abandoned, but only for resolved threads, where coherence is no longer load-bearing.
+
 ## Before / after token budget
 
 <!-- TODO (Exercise 4): Replace this section with a one-line statement of the
@@ -41,6 +53,20 @@ The defining architectural choice is **application-side context engineering**: t
      reduction-percentage. The table is *sourced from* `budget.json`, not
      narrated — anyone re-running the pipeline should regenerate the same table
      (modulo a few percent of drift if the Anthropic endpoint is used). -->
+
+Token counting methodology: Anthropic messages.count_tokens endpoint (model-authoritative), recorded in `budget.json`.
+
+| Section | Tokens |
+|---|---:|
+| case_facts | 270 |
+| resolved_refund | 616 |
+| resolved_subscription | 611 |
+| active | 21374 |
+| **Assembled total** | **22850** |
+| **Baseline (full transcript)** | **52347** |
+| **Reduction** | **56.35%** |
+
+The active segment is kept byte-exact, so it makes up most of the assembled total. The reduction comes almost entirely from compressing the two resolved threads.
 
 ## Eval results
 

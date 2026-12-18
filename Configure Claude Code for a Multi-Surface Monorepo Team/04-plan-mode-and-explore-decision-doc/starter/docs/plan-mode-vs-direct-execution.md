@@ -13,6 +13,8 @@ TODO: Replace this comment with a blockquote citation for the Knight-Webb
       talk title, and the words "anchor talk".
 -->
 
+> Anchor talk: Knight-Webb, "SWE Is Becoming Plan and Review."
+
 This doc walks four concrete decisions against our codebase: one plan-mode example, one direct-execution example, one Explore-subagent example, and one combined-workflow example.
 
 ---
@@ -42,6 +44,10 @@ TODO: Write a plan-mode worked example against this codebase. Requirements:
     validator will flag a dangling reference.
 -->
 
+**Task:** extract a shared useCart(userId) hook, in a new file in the hooks folder, from three components that duplicate the same cart-loading pattern: `src/components/Cart/Cart.tsx`, `src/components/Checkout/Checkout.tsx` and `src/components/MiniCart/MiniCart.tsx`.
+
+**Why plan mode:** this is a large-scale, multi-file change with several valid approaches and an architectural decision about where cart state lives. Planning first lets us compare approaches and agree on one before any file is touched, which helps prevent costly rework across all three components.
+
 ---
 
 ## 2. Direct-execution example
@@ -63,6 +69,10 @@ TODO: Write a direct-execution worked example. Requirements:
     in one sentence and predict the patch, skip planning.
 -->
 
+**Task:** add a `min: 0` validation to the quantity field in `src/api/orders/handler.ts`.
+
+**Why direct execution:** this is a simple, well-scoped change to one function. You already know what the diff looks like before invoking Claude. If you can describe the change in one sentence and predict the patch, skip planning and execute directly.
+
 ---
 
 ## 3. Explore-subagent example
@@ -83,6 +93,12 @@ TODO: Write an Explore-subagent worked example. Requirements:
     so the inventory survives the main session's context window. Name it
     explicitly — "scratchpad pattern" should appear in your text.
 -->
+
+**Task:** find every place we call `processRefund`. The answer touches `src/api/orders/refund.ts`, `src/api/billing/issue.ts` and `src/services/payment.ts`.
+
+**Why an Explore subagent:** isolating verbose discovery output keeps the grep results and file reads out of the main session, and only a short summary returns to preserve the main conversation context.
+
+**Scratchpad pattern:** the subagent writes its working notes to a scratchpad file (for example tmp/refund-callsites.md), so the inventory survives the main session's context window.
 
 ---
 
@@ -113,6 +129,14 @@ TODO: Write a combined-workflow worked example. This is the most subtle of the
         proposes; (2) you approve the plan; (3) direct execution applies the
         rename and runs tests.
 -->
+
+**Task:** rename `ordersRepo.findById` to `ordersRepo.getById` in `src/db/orders.ts` to follow the team convention (get* for single-row reads, find* for multi-row).
+
+**Reasoning:** combining plan mode for investigation with direct execution for implementation. The open question is where findById is called, and whether any call is dynamic, such as a constructed string lookup that grep would miss. Plan mode handles that. Once the call-site list is known, the rename is mechanical.
+
+1. Plan mode investigates and proposes the full call-site list and the edit plan.
+2. You review and approve the plan.
+3. Direct execution applies the rename and runs the tests (plan mode then direct execution).
 
 ---
 

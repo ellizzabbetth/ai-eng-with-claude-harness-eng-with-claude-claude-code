@@ -13,6 +13,18 @@
 # This lets you allow READ operations on git without unlocking the full shell. The
 # command should be able to run `git diff`, `git log`, `gh pr view`, `gh pr checks`,
 # etc. — but NOT `git push`, `git commit`, or arbitrary `Bash(...)`.
+description: Review a PR or diff against the team's conventions, read-only
+argument-hint: "<pr-ref | diff-range | file-path>"
+allowed-tools:
+  - Read
+  - Grep
+  - Glob
+  - Bash(git diff:*)
+  - Bash(git log:*)
+  - Bash(git show:*)
+  - Bash(gh pr view:*)
+  - Bash(gh pr diff:*)
+  - Bash(gh pr checks:*)
 ---
 
 # /review — team PR review
@@ -39,6 +51,39 @@ TODO: Write the interview-pattern subsection. The reviewer agent should ask clar
         - changes that touch multiple surfaces (API + components + DB) at once
 -->
 
+### Interview pattern
+
+Before reporting findings, ask the author clarifying questions when intent is ambiguous. Interview rather than report when:
+
+- The diff changes dependencies (`package.json` or `pyproject.toml`).
+- A public API response shape or a DB column changes.
+- A refactor touches no test files. Ask whether coverage already exists upstream before claiming missing tests.
+- One change touches several surfaces (API, components and DB) at once.
+
+Ask at most three questions, then continue the review with the answers.
+
+### Interview pattern
+
+Before reporting findings, ask the author clarifying questions when intent is ambiguous. Interview rather than report when:
+
+- The diff changes dependencies (`package.json` or `pyproject.toml`).
+- A public API response shape or a DB column changes.
+- A refactor touches no test files. Ask whether coverage already exists upstream before claiming missing tests.
+- One change touches several surfaces (API, components and DB) at once.
+
+Ask at most three questions, then continue the review with the answers.
+
+### Interview pattern
+
+Before reporting findings, ask the author clarifying questions when intent is ambiguous. Interview rather than report when:
+
+- The diff changes dependencies (`package.json` or `pyproject.toml`).
+- A public API response shape or a DB column changes.
+- A refactor touches no test files. Ask whether coverage already exists upstream before claiming missing tests.
+- One change touches several surfaces (API, components and DB) at once.
+
+Ask at most three questions, then continue the review with the answers.
+
 ## Phase 2 — Review criteria
 
 <!--
@@ -59,6 +104,66 @@ TODO: Write the explicit must-report vs. skip taxonomy. The point of explicit cr
       The skip list is what keeps false positives from destroying author trust.
 -->
 
+**Must-report:**
+
+- Bugs: logic errors, missing `await`, race conditions, off-by-one errors.
+- Security: raw SQL with user input, missing auth, secrets in code, `dangerouslySetInnerHTML`.
+- Convention violations caught by the path-scoped rules in `.claude/rules/`.
+- Breaking changes to API shapes or exported types.
+- Migration safety: destructive or non-reversible schema changes.
+
+**Skip** (do not report, and never block on):
+
+- Minor formatting, since Prettier handles it.
+- Naming bikeshedding when the name is fine.
+- Personal stylistic preferences not encoded in rules or standards.
+- TODOs that already have a tracked ticket.
+
+**Must-report:**
+
+- Bugs: logic errors, missing `await`, race conditions, off-by-one errors.
+- Security: raw SQL with user input, missing auth, secrets in code, `dangerouslySetInnerHTML`.
+- Convention violations caught by the path-scoped rules in `.claude/rules/`.
+- Breaking changes to API shapes or exported types.
+- Migration safety: destructive or non-reversible schema changes.
+
+**Skip** (do not report, and never block on):
+
+- Minor formatting, since Prettier handles it.
+- Naming bikeshedding when the name is fine.
+- Personal stylistic preferences not encoded in rules or standards.
+- TODOs that already have a tracked ticket.
+
+**Must-report:**
+
+- Bugs: logic errors, missing `await`, race conditions, off-by-one errors.
+- Security: raw SQL with user input, missing auth, secrets in code, `dangerouslySetInnerHTML`.
+- Convention violations caught by the path-scoped rules in `.claude/rules/`.
+- Breaking changes to API shapes or exported types.
+- Migration safety: destructive or non-reversible schema changes.
+
+**Skip** (do not report, and never block on):
+
+- Minor formatting, since Prettier handles it.
+- Naming bikeshedding when the name is fine.
+- Personal stylistic preferences not encoded in rules or standards.
+- TODOs that already have a tracked ticket.
+
+**Must-report:**
+
+- Bugs: logic errors, missing `await`, race conditions, off-by-one errors.
+- Security: raw SQL with user input, missing auth, secrets in code, `dangerouslySetInnerHTML`.
+- Convention violations caught by the path-scoped rules in `.claude/rules/`.
+- Breaking changes to API shapes or exported types.
+- Migration safety: destructive or non-reversible schema changes.
+
+**Skip** (do not report, and never block on):
+
+- Minor formatting, since Prettier handles it.
+- Naming bikeshedding when the name is fine.
+- Personal stylistic preferences not encoded in rules or standards.
+- TODOs that already have a tracked ticket.
+
 ## Phase 3 — Bundling: interacting vs. independent findings
 
 <!--
@@ -76,6 +181,14 @@ TODO: Write the bundling guidance. The contrast is hard to internalize without a
       Give a one-line heuristic for telling them apart (e.g. "if fixing A changes the
       code B references, they are interacting").
 -->
+
+- **Interacting findings** overlap or share one fix. Bundle them into a single message with all the context, for example a missing `await` and a missing transaction wrapper on the same function.
+- **Independent findings** live in separate functions or files with no shared fix. Report them sequentially, as separate items, so each is actionable.
+- Heuristic: if fixing A changes the code B references, they are interacting.
+
+- **Interacting findings** overlap or share one fix. Bundle them into a single message with all the context, for example a missing `await` and a missing transaction wrapper on the same function.
+- **Independent findings** live in separate functions or files with no shared fix. Report them sequentially, as separate items, so each is actionable.
+- Heuristic: if fixing A changes the code B references, they are interacting.
 
 ## Phase 4 — Output format
 
@@ -108,6 +221,42 @@ wrapper AND wrong ordering between paymentService and DB writes). Bundle them
 into ONE `[bug]` finding that lists the three issues together because the fix
 changes the same three lines. End with a verdict.
 -->
+
+### Example 1: independent findings
+
+**Input**
+
+`/review HEAD~1..HEAD`, where `src/api/orders/handler.ts` returns `{ status: 404 }` for a missing order and also calls `pool.query(...)` with raw SQL.
+
+**Output**
+
+~~~
+[convention] src/api/orders/handler.ts:42
+finding: Returns a { status: 404 } shape instead of throwing ApiError.
+fix: Throw ApiError(404, "order_not_found", "Order not found").
+
+[convention] src/api/orders/handler.ts:57
+finding: Raw SQL bypasses the repository layer in src/db/.
+fix: Call the orders repository function instead of pool.query.
+
+verdict: request-changes
+~~~
+
+### Example 2: interacting findings
+
+**Input**
+
+`/review 1234`, where `refundOrder` in `src/api/orders/refund.ts` skips `await` on the payment and DB calls, has no transaction wrapper, and writes to the DB before the payment call.
+
+**Output**
+
+~~~
+[bug] src/api/orders/refund.ts:30-44
+finding: Missing awaits, no transaction wrapper, and DB write ordered before the payment call. All three share one fix.
+fix: Wrap in a transaction, await each call, and call paymentService before the DB write.
+
+verdict: request-changes
+~~~
 
 ## Notes
 

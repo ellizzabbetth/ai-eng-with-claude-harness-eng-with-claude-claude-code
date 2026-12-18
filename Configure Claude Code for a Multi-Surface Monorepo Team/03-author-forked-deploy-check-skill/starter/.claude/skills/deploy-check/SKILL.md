@@ -15,6 +15,19 @@
 # `context` or `allowed-tools` in its skill-frontmatter completions. That's the LSP
 # lagging the product spec, not a problem with your file — see Troubleshooting in
 # the exercise instructions.
+name: deploy-check
+description: Run the team's read-only pre-deployment checklist and return a pass/fail summary
+context: fork
+argument-hint: "[target-branch] (defaults to main)"
+allowed-tools:
+  - Read
+  - Grep
+  - Glob
+  - Bash(git status:*)
+  - Bash(git diff:*)
+  - Bash(git log:*)
+  - Bash(gh pr view:*)
+  - Bash(gh pr checks:*)
 ---
 
 # /deploy-check
@@ -43,6 +56,8 @@ TODO: Write a 2-3 line decision rubric explaining why /deploy-check is a SKILL
       always-loaded / universal → CLAUDE.md.
 -->
 
+This is a skill because it is on-demand, forked and task-specific: you only need it right before a deploy, and it produces verbose intermediate output that has no value once the summary is known. CLAUDE.md is for always-loaded, universal conventions that must be present in every session. Rule of thumb: on-demand / forked / task-specific goes in a skill; always-loaded / universal goes in CLAUDE.md.
+
 ## Why `context: fork`
 
 <!--
@@ -62,6 +77,8 @@ TODO: Write the rationale paragraph for `context: fork`. It MUST do two things:
       session. Name the pattern so a reader who knows session forking can map the
       mental model.
 -->
+
+The goal of `context: fork` is to keep verbose intermediate output out of the main session. A deploy check walks the working tree, inspects diffs and runs several enumeration passes, and none of that helps the calling conversation once we know whether to ship. Only the structured summary returns to the main conversation. `context: fork` is a Claude Code product feature at the skill-invocation layer, conceptually analogous to the Branching Reality pattern: establish a shared starting point, then branch into an isolated exploration whose working output never flows back into the parent. Session-level forking (`fork_session`) applies the same pattern to a whole session.
 
 ## Checks
 
@@ -85,6 +102,24 @@ shape needs different ones):
   3. CI checks green on the open PR — `gh pr view --json statusCheckRollup`
      reports all required checks as SUCCESS.
 -->
+
+### Uncommitted changes
+
+- **Detect:** run `git status --porcelain`.
+- **Pass:** the output is empty.
+- **Fail:** any output. Surface the list of changed file paths (paths only) in the verdict detail.
+
+### Migrations up-to-date with code
+
+- **Detect:** run `git diff <target-branch>...HEAD --name-only` and check that every new repository import under `src/db/` has a migration file added in the same branch.
+- **Pass:** every new repository import is backed by a migration file in the branch.
+- **Fail:** a new repository import has no matching migration. Surface the import path and the missing migration.
+
+### CI checks green on the open PR
+
+- **Detect:** run `gh pr view --json statusCheckRollup`.
+- **Pass:** all required checks report SUCCESS.
+- **Fail:** any required check is not SUCCESS. Surface the check names and their states.
 
 ## Output format
 
@@ -111,6 +146,8 @@ TODO: Add a short note explaining that this skill is project-scoped
       `~/.claude/skills/deploy-check-strict/` with a different name. Their
       variant will not be committed to the repo and will not affect teammates.
 -->
+
+This skill is project-scoped (`.claude/skills/deploy-check/`), so the whole team gets the same checks. A teammate who wants a stricter personal variant, for example one that also fails when the diff exceeds 500 lines without a long enough PR description, can create a parallel skill at `~/.claude/skills/deploy-check-strict/` with a different name. Their variant is not committed to the repo and does not affect teammates.
 
 ## What this skill deliberately does not do
 

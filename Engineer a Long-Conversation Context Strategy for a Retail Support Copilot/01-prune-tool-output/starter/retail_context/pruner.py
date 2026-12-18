@@ -17,6 +17,13 @@ when it was placed, what it cost, whether it shipped, and the return-window dead
 #   - <field>: <why>
 #   - <field>: <why>
 #   - <field>: <why>
+#
+# Kept fields and why each is decision-load-bearing:
+#   - order_id: identifies which order the refund or return applies to.
+#   - order_date: anchors the return window and shows how long ago the order was placed.
+#   - order_total_usd: sets the maximum refundable amount.
+#   - fulfillment_status: shows whether the order shipped, which decides return vs. cancel.
+#   - return_eligible_until: the deadline that decides whether a return is still allowed.
 
 Implementation: deterministic field selection (no LLM call). The pruner has no
 `anthropic` import — enforced by an AST audit.
@@ -30,7 +37,13 @@ from __future__ import annotations
 # The 5 fields: order_id, order_date, order_total_usd, fulfillment_status,
 # return_eligible_until — chosen because they are the *only* fields needed for
 # the agent's return/refund decision.
-KEPT_FIELDS: tuple[str, ...] = ()
+KEPT_FIELDS: tuple[str, ...] = (
+    "order_id",
+    "order_date",
+    "order_total_usd",
+    "fulfillment_status",
+    "return_eligible_until",
+)
 
 
 class PrunerMissingFieldError(KeyError):
@@ -52,4 +65,9 @@ def prune_lookup_order(raw: dict) -> dict:
     #
     # Do NOT add an `anthropic` import here — the pruner is deterministic by
     # design. The AST audit will flag any LLM-driven implementation.
-    raise NotImplementedError("Exercise 1: implement deterministic 5-field pruning")
+    missing = [f for f in KEPT_FIELDS if f not in raw]
+    if missing:
+        raise PrunerMissingFieldError(
+            f"lookup_order response missing required fields: {', '.join(missing)}"
+        )
+    return {f: raw[f] for f in KEPT_FIELDS}

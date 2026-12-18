@@ -18,3 +18,10 @@ Save that system’s `pytest` result in its evidence folder. A screenshot or pas
 - [ ] Pick a citation from your brief and follow it **inside the ZIP**. Can you find the trace line, count, or output you cited, not just the original in your workspace?
 
 **Optional workspace-agent prompt:** “Use this checklist to help me locate my evidence. Show me the paths you can verify and ask about anything you can’t find. Distinguish files in my workspace from files you can see in my ZIP. Help me check my citations, but leave the interpretation and writing to me. Don’t invent results.”
+
+
+```
+cp reflection-brief.md ~/evidence/reflection-brief-template.md
+cd ~/evidence && zip -r ~/submission.zip .
+unzip -l ~/submission.zip | head -30
+```
